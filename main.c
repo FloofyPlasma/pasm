@@ -1,5 +1,6 @@
 #include "lexer.h"
 #include "parser.h"
+#include "elf_writer.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -37,6 +38,20 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
+  ELFWriter* elf = elf_writer_create(1024 * 1024);
+  if (!elf_write(elf, parser)) {
+    fprintf(stderr, "ELF write error\n");
+    elf_writer_free(elf);
+    parser_free(parser);
+    lexer_free(tokens);
+    free(buffer);
+    return 1;
+  }
+
+  fwrite(elf->buffer, 1, elf->offset, stdout);
+  fflush(stdout);
+
+  elf_writer_free(elf);
   parser_free(parser);
   lexer_free(tokens);
   free(buffer);

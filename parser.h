@@ -39,6 +39,7 @@ typedef struct {
   int section; // 0=.text, 1=.data, 2=.rodata
   int is_global;
   int is_extern;
+  int strtab_offset; // Offset in ELF string table
 } Symbol;
 
 typedef struct {

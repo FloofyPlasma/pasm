@@ -54,6 +54,18 @@ static int section_name_to_id(const char *name) {
 
 static Symbol *add_symbol(Parser *p, const char *name, int is_extern,
                           int is_global) {
+  for (int i = 0; i < p->symbol_count; i++) {
+    if (strcmp(p->symbols[i].name, name) == 0) {
+      if (!is_extern && p->symbols[i].offset == -1) {
+        p->symbols[i].offset = p->current_offset;
+      }
+      if (is_global) {
+        p->symbols[i].is_global = 1;
+      }
+      return &p->symbols[i];
+    }
+  }
+
   if (p->symbol_count >= p->symbol_capacity) {
     p->symbol_capacity *= 2;
     p->symbols = realloc(p->symbols, sizeof(Symbol) * p->symbol_capacity);
@@ -318,6 +330,71 @@ static int parser_pass2(Parser *p) {
   return 1;
 }
 
+static int parser_pass1b(Parser *p) {
+  fprintf(stderr, "\n[PASS 1b] Recalculating offsets with actual sizes\n");
+
+  for (int i = 0; i < p->symbol_count; i++) {
+    if (!p->symbols[i].is_extern) {
+      p->symbols[i].offset = -2;
+    }
+  }
+
+  p->current_offset = 0;
+  p->current_token = 0;
+  p->current_section = 0;
+
+  while (p->current_token < p->tokens->count) {
+    Token *t = current_token(p);
+    if (t->type == TOKEN_EOF)
+      break;
+
+    if (t->type == TOKEN_LABEL) {
+      int next_idx = p->current_token + 1;
+      if (next_idx < p->tokens->count &&
+          p->tokens->tokens[next_idx].type == TOKEN_COLON) {
+        for (int i = 0; i < p->symbol_count; i++) {
+          if (strcmp(p->symbols[i].name, t->value) == 0) {
+            p->symbols[i].offset = p->current_offset;
+            fprintf(stderr, "  %s: updated to offset %d\n", t->value,
+                    p->current_offset);
+            break;
+          }
+        }
+        advance(p);
+        advance(p);
+        continue;
+      }
+    }
+
+    if (t->type == TOKEN_INSTRUCTION) {
+      for (int i = 0; i < p->instr_count; i++) {
+        if (p->instructions[i].offset == p->current_offset) {
+          p->current_offset += p->instructions[i].size;
+          break;
+        }
+      }
+      advance(p);
+      while (p->current_token < p->tokens->count) {
+        Token *op = current_token(p);
+        if (!op || op->type == TOKEN_EOF || op->type == TOKEN_INSTRUCTION)
+          break;
+        if (op->type == TOKEN_LABEL) {
+          int next_idx = p->current_token + 1;
+          if (next_idx < p->tokens->count &&
+              p->tokens->tokens[next_idx].type == TOKEN_COLON)
+            break;
+        }
+        advance(p);
+      }
+      continue;
+    }
+
+    advance(p);
+  }
+
+  return 1;
+}
+
 // Pass 3: Fix up relocations (jump/call offsets)
 static int parser_pass3(Parser *p) {
   fprintf(stderr, "\n[PASS 3] Fixing relocations\n");
@@ -386,6 +463,11 @@ int parser_parse(Parser *p) {
     return 0;
   }
 
+  if (!parser_pass1b(p)) {
+    fprintf(stderr, "Pass 1b failed\n");
+    return 0;
+  }
+
   if (!parser_pass3(p)) {
     fprintf(stderr, "Pass 3 failed\n");
     return 0;
@@ -394,9 +476,6 @@ int parser_parse(Parser *p) {
   fprintf(stderr, "\n[PARSING COMPLETE]\n");
   fprintf(stderr, "  .text size: %d bytes\n", p->text_size);
   fprintf(stderr, "  Instructions: %d\n", p->instr_count);
-
-  fwrite(p->text_section, sizeof(uint8_t), p->text_size, stdout);
-  fflush(stdout);
 
   return 1;
 }
