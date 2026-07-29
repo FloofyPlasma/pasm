@@ -139,10 +139,10 @@ static void emit_bytes(Encoder *e, const uint8_t *bytes, int count) {
 }
 
 // Encode mov r64, imm64
-// Opcode: B8 + (reg & 7), extended by REX.B for r8-r15
+// Opcode: B8 + (reg & 7), extended by REX.W for 64-bit and REX.B for r8-r15
 static int encode_mov_r64_imm64(Encoder *e, int dst_reg, uint64_t imm) {
   int start = e->offset;
-  // Need REX.B
+  // Always need REX.W for 64-bit register
   emit_byte(e, rex_byte(1, 0, 0, dst_reg >= 8));
 
   emit_byte(e, 0xB8 + (dst_reg & 0x7));
@@ -223,11 +223,13 @@ static int encode_syscall(Encoder *e) {
 
 // Encode call rel32 (near call)
 // Opcode: E8 rel32
-static int encode_call_rel32(Encoder *e, int32_t rel_offset) {
+// Sets out_reloc_offset to absolute position of rel32 field
+static int encode_call_rel32(Encoder *e, int32_t rel_offset,
+                             int *out_reloc_offset) {
   int start = e->offset;
   emit_byte(e, 0xE8);
+  *out_reloc_offset = e->offset; // Position of immediate field
 
-  // Emit 32-bit offset (little-endian);
   emit_byte(e, (rel_offset >> 0) & 0xFF);
   emit_byte(e, (rel_offset >> 8) & 0xFF);
   emit_byte(e, (rel_offset >> 16) & 0xFF);
@@ -238,9 +240,11 @@ static int encode_call_rel32(Encoder *e, int32_t rel_offset) {
 
 // Encode jmp rel32
 // Opcode: E9 rel32
-static int encode_jmp_rel32(Encoder *e, int32_t rel_offset) {
+static int encode_jmp_rel32(Encoder *e, int32_t rel_offset,
+                            int *out_reloc_offset) {
   int start = e->offset;
   emit_byte(e, 0xE9);
+  *out_reloc_offset = e->offset;
 
   emit_byte(e, (rel_offset >> 0) & 0xFF);
   emit_byte(e, (rel_offset >> 8) & 0xFF);
@@ -252,10 +256,12 @@ static int encode_jmp_rel32(Encoder *e, int32_t rel_offset) {
 
 // Encode je rel32 (jump if equal)
 // Opcode: 0F 84 rel32
-static int encode_je_rel32(Encoder *e, int32_t rel_offset) {
+static int encode_je_rel32(Encoder *e, int32_t rel_offset,
+                           int *out_reloc_offset) {
   int start = e->offset;
   emit_byte(e, 0x0F);
   emit_byte(e, 0x84);
+  *out_reloc_offset = e->offset;
 
   emit_byte(e, (rel_offset >> 0) & 0xFF);
   emit_byte(e, (rel_offset >> 8) & 0xFF);
@@ -267,10 +273,12 @@ static int encode_je_rel32(Encoder *e, int32_t rel_offset) {
 
 // Encode jne rel32 (jump if not equal)
 // Opcode: 0F 85 rel32
-static int encode_jne_rel32(Encoder *e, int32_t rel_offset) {
+static int encode_jne_rel32(Encoder *e, int32_t rel_offset,
+                            int *out_reloc_offset) {
   int start = e->offset;
   emit_byte(e, 0x0F);
   emit_byte(e, 0x85);
+  *out_reloc_offset = e->offset;
 
   emit_byte(e, (rel_offset >> 0) & 0xFF);
   emit_byte(e, (rel_offset >> 8) & 0xFF);
@@ -308,6 +316,8 @@ static int encode_pop_r64(Encoder *e, int reg) {
   return e->offset - start;
 }
 
+// Encode instruction and return offset of relocation field (if any)
+// Returns: encoded size, with instr->reloc_offset set if relocation needed
 int encode_instruction(Encoder *e, Instruction *instr, Parser *p) {
   if (!instr || !instr->mnemonic) {
     return -1;
@@ -411,22 +421,32 @@ int encode_instruction(Encoder *e, Instruction *instr, Parser *p) {
     }
   } else if (strcmp(mnem, "call") == 0 || strcmp(mnem, "jmp") == 0 ||
              strcmp(mnem, "je") == 0 || strcmp(mnem, "jne") == 0) {
-    // For now encode as placeholders..
+    // Relative jumps/calls with label operands
 
     if (instr->operand_count != 1) {
       fprintf(stderr, "Error: %s requires 1 operand\n", mnem);
       return -1;
     }
 
+    int reloc_offset = 0;
+    int result = 0;
+
     if (strcmp(mnem, "call") == 0) {
-      return encode_call_rel32(e, 0);
+      result = encode_call_rel32(e, 0, &reloc_offset);
     } else if (strcmp(mnem, "jmp") == 0) {
-      return encode_jmp_rel32(e, 0);
+      result = encode_jmp_rel32(e, 0, &reloc_offset);
     } else if (strcmp(mnem, "je") == 0) {
-      return encode_je_rel32(e, 0);
+      result = encode_je_rel32(e, 0, &reloc_offset);
     } else { // jne
-      return encode_jne_rel32(e, 0);
+      result = encode_jne_rel32(e, 0, &reloc_offset);
     }
+
+    instr->reloc_offset = reloc_offset;
+    if (instr->operand_count > 0 && instr->operands[0].type == OPERAND_LABEL) {
+      instr->reloc_label = instr->operands[0].label_name;
+    }
+
+    return result;
   } else if (strcmp(mnem, "add") == 0 || strcmp(mnem, "sub") == 0 ||
              strcmp(mnem, "cmp") == 0) {
     // Placeholder

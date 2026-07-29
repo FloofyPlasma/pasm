@@ -1,3 +1,4 @@
 *.o
 stage0
 *.bin
+*.txt

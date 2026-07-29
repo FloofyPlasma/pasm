@@ -27,8 +27,10 @@ typedef struct {
   char *mnemonic;
   Operand operands[2];
   int operand_count;
-  int offset; // Offset in .text section
-  int size;   // ENcoded size in bytes
+  int offset;        // Offset in .text section
+  int size;          // Encoded size in bytes
+  int reloc_offset;  // Offset of relocation in instruction (if applicable)
+  char *reloc_label; // Label name for relocation (if applicable)
 } Instruction;
 
 typedef struct {

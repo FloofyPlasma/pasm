@@ -17,7 +17,7 @@ main.o: main.c lexer.h parser.h
 lexer.o: lexer.c lexer.h
 	$(CC) $(CFLAGS) -c lexer.c -o lexer.o
 
-parser.o: parser.c parser.h encoder.h
+parser.o: parser.c parser.h encoder.h lexer.h
 	$(CC) $(CFLAGS) -c parser.c -o parser.o
 
 encoder.o: encoder.c encoder.h

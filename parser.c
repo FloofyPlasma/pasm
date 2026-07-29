@@ -56,7 +56,7 @@ static Symbol *add_symbol(Parser *p, const char *name, int is_extern,
                           int is_global) {
   if (p->symbol_count >= p->symbol_capacity) {
     p->symbol_capacity *= 2;
-    p->symbols = realloc(p->symbols, sizeof(Symbol) & p->symbol_capacity);
+    p->symbols = realloc(p->symbols, sizeof(Symbol) * p->symbol_capacity);
   }
 
   Symbol *sym = &p->symbols[p->symbol_count++];
@@ -240,6 +240,7 @@ static int parse_operands(Parser *p, Instruction *instr) {
   return instr->operand_count;
 }
 
+// Pass 2: Encode instructions
 static int parser_pass2(Parser *p) {
   fprintf(stderr, "\n[PASS 2] Encoding instructions\n");
 
@@ -280,6 +281,8 @@ static int parser_pass2(Parser *p) {
       Instruction instr;
       instr.mnemonic = t->value;
       instr.offset = p->current_offset;
+      instr.reloc_offset = 0;
+      instr.reloc_label = NULL;
       advance(p);
 
       parse_operands(p, &instr);
@@ -294,8 +297,11 @@ static int parser_pass2(Parser *p) {
       instr.size = encoded_size;
       p->current_offset += encoded_size;
 
-      fprintf(stderr, "  %s: offset=%d size=%d\n", instr.mnemonic, instr.offset,
+      fprintf(stderr, "  %s: offset=%d size=%d", instr.mnemonic, instr.offset,
               instr.size);
+      if (instr.reloc_label)
+        fprintf(stderr, " reloc=%s", instr.reloc_label);
+      fprintf(stderr, "\n");
 
       if (p->instr_count < p->instr_capacity) {
         p->instructions[p->instr_count++] = instr;
@@ -309,6 +315,55 @@ static int parser_pass2(Parser *p) {
   memcpy(p->text_section, encoder->buffer, p->text_size);
 
   encoder_free(encoder);
+  return 1;
+}
+
+// Pass 3: Fix up relocations (jump/call offsets)
+static int parser_pass3(Parser *p) {
+  fprintf(stderr, "\n[PASS 3] Fixing relocations\n");
+
+  for (int i = 0; i < p->instr_count; i++) {
+    Instruction *instr = &p->instructions[i];
+
+    if (!instr->reloc_label)
+      continue;
+
+    int target_offset = -1;
+    int is_extern = 0;
+    for (int j = 0; j < p->symbol_count; j++) {
+      Symbol *sym = &p->symbols[j];
+      if (strcmp(sym->name, instr->reloc_label) == 0) {
+        target_offset = sym->offset;
+        is_extern = sym->is_extern;
+        break;
+      }
+    }
+
+    if (target_offset == -1 && !is_extern) {
+      fprintf(stderr, "Error: Undefined label: %s\n", instr->reloc_label);
+      return 0;
+    }
+
+    // Skip extern symbols for now (linker will handle them)
+    if (is_extern) {
+      fprintf(stderr, "  %s: (extern label %s, deferred to linker)\n",
+              instr->mnemonic, instr->reloc_label);
+      continue;
+    }
+
+    int instr_end = instr->offset + instr->size;
+    int32_t rel_offset = target_offset - instr_end;
+
+    fprintf(stderr, "  %s: instr_offset=%d target=%d rel_offset=%d\n",
+            instr->mnemonic, instr->offset, target_offset, rel_offset);
+
+    uint8_t *reloc_ptr = &p->text_section[instr->reloc_offset];
+    reloc_ptr[0] = (rel_offset >> 0) & 0xFF;
+    reloc_ptr[1] = (rel_offset >> 8) & 0xFF;
+    reloc_ptr[2] = (rel_offset >> 16) & 0xFF;
+    reloc_ptr[3] = (rel_offset >> 24) & 0xFF;
+  }
+
   return 1;
 }
 
@@ -328,6 +383,11 @@ int parser_parse(Parser *p) {
 
   if (!parser_pass2(p)) {
     fprintf(stderr, "Pass 2 failed\n");
+    return 0;
+  }
+
+  if (!parser_pass3(p)) {
+    fprintf(stderr, "Pass 3 failed\n");
     return 0;
   }
 
