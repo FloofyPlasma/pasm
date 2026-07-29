@@ -1,5 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include "parser.h"
+#include "encoder.h"
+#include "lexer.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -171,6 +173,145 @@ static int parser_pass1(Parser *p) {
   return 1;
 }
 
+static int parse_operands(Parser *p, Instruction *instr) {
+  instr->operand_count = 0;
+
+  while (p->current_token < p->tokens->count && instr->operand_count < 2) {
+    Token *t = current_token(p);
+    if (!t || t->type == TOKEN_EOF)
+      break;
+
+    if (t->type == TOKEN_INSTRUCTION || t->type == TOKEN_LABEL ||
+        t->type == TOKEN_DIRECTIVE || t->type == TOKEN_SECTION_NAME) {
+      if (t->type == TOKEN_LABEL) {
+        int next_idx = p->current_token + 1;
+        if (next_idx < p->tokens->count &&
+            p->tokens->tokens[next_idx].type == TOKEN_COLON) {
+          break; // Label definition
+        }
+        // Operand (label reference)
+      } else {
+        break;
+      }
+    }
+
+    if (t->type == TOKEN_COMMA) {
+      advance(p);
+      continue;
+    }
+
+    Operand *op = &instr->operands[instr->operand_count];
+
+    if (t->type == TOKEN_REGISTER) {
+      op->type = OPERAND_REGISTER;
+      op->reg_name = t->value;
+      advance(p);
+    } else if (t->type == TOKEN_IMMEDIATE) {
+      op->type = OPERAND_IMMEDIATE;
+      op->immediate = t->int_value;
+      advance(p);
+    } else if (t->type == TOKEN_LABEL) {
+      op->type = OPERAND_LABEL;
+      op->label_name = t->value;
+      advance(p);
+    } else if (t->type == TOKEN_LPAREN) {
+      // Memory operand [...]
+      op->type = OPERAND_MEMORY;
+      advance(p); // skip [
+
+      // Parse memory: [base + index*scale + disp]
+      // Just skipping to ending for now
+      while (p->current_token < p->tokens->count) {
+        Token *mem_t = current_token(p);
+        if (mem_t->type == TOKEN_RPAREN) {
+          advance(p);
+          break;
+        }
+        advance(p);
+      }
+    } else {
+      advance(p);
+      continue;
+    }
+
+    instr->operand_count++;
+  }
+
+  return instr->operand_count;
+}
+
+static int parser_pass2(Parser *p) {
+  fprintf(stderr, "\n[PASS 2] Encoding instructions\n");
+
+  p->current_token = 0;
+  p->current_section = 0;
+  p->current_offset = 0;
+  p->instr_count = 0;
+  p->text_size = 0;
+
+  Encoder *encoder = encoder_create(1024 * 1024);
+
+  while (p->current_token < p->tokens->count) {
+    Token *t = current_token(p);
+
+    if (t->type == TOKEN_EOF)
+      break;
+
+    if (t->type == TOKEN_DIRECTIVE) {
+      advance(p);
+      if (current_token(p))
+        advance(p);
+      continue;
+    }
+
+    if (t->type == TOKEN_LABEL) {
+      int next_idx = p->current_token + 1;
+      if (next_idx < p->tokens->count &&
+          p->tokens->tokens[next_idx].type == TOKEN_COLON) {
+        advance(p);
+        advance(p);
+      } else {
+        advance(p);
+      }
+      continue;
+    }
+
+    if (t->type == TOKEN_INSTRUCTION) {
+      Instruction instr;
+      instr.mnemonic = t->value;
+      instr.offset = p->current_offset;
+      advance(p);
+
+      parse_operands(p, &instr);
+
+      int encoded_size = encode_instruction(encoder, &instr, p);
+      if (encoded_size <= 0) {
+        fprintf(stderr, "Error encoding instruction: %s\n", instr.mnemonic);
+        encoder_free(encoder);
+        return 0;
+      }
+
+      instr.size = encoded_size;
+      p->current_offset += encoded_size;
+
+      fprintf(stderr, "  %s: offset=%d size=%d\n", instr.mnemonic, instr.offset,
+              instr.size);
+
+      if (p->instr_count < p->instr_capacity) {
+        p->instructions[p->instr_count++] = instr;
+      }
+    } else {
+      advance(p);
+    }
+  }
+
+  p->text_size = encoder->offset;
+  memcpy(p->text_section, encoder->buffer, p->text_size);
+
+  encoder_free(encoder);
+  return 1;
+}
+
 int parser_parse(Parser *p) {
   if (!parser_pass1(p)) {
     fprintf(stderr, "Pass 1 failed\n");
@@ -185,5 +326,17 @@ int parser_parse(Parser *p) {
             sym->is_global);
   }
 
-  return 0;
+  if (!parser_pass2(p)) {
+    fprintf(stderr, "Pass 2 failed\n");
+    return 0;
+  }
+
+  fprintf(stderr, "\n[PARSING COMPLETE]\n");
+  fprintf(stderr, "  .text size: %d bytes\n", p->text_size);
+  fprintf(stderr, "  Instructions: %d\n", p->instr_count);
+
+  fwrite(p->text_section, sizeof(uint8_t), p->text_size, stdout);
+  fflush(stdout);
+
+  return 1;
 }
