@@ -40,6 +40,11 @@ typedef struct {
 } Symbol;
 
 typedef struct {
+  TokenStream *tokens;
+  int current_token;
+  int current_section; // 0=.text, 1=.data, 2=.rodata
+  int current_offset;  // Offset within current section
+
   Symbol *symbols;
   int symbol_count;
   int symbol_capacity;
