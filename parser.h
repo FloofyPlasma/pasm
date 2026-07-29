@@ -13,9 +13,9 @@ typedef enum {
 
 typedef struct {
   OperandType type;
-  char *reg_name;    // For REGISTER
-  int64_t immediate; // FOR IMMEDIATE
-  char *label_name;  // FOR LABEL
+  char *reg_name;     // For REGISTER
+  uint64_t immediate; // FOR IMMEDIATE
+  char *label_name;   // FOR LABEL
   // Memory: [base + index * scale + disp]
   char *mem_base;
   char *mem_index;

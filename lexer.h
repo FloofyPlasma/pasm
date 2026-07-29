@@ -25,7 +25,7 @@ typedef enum {
 typedef struct {
   TokenType type;
   char *value;
-  int64_t int_value;
+  uint64_t int_value;
   int line;
   int column;
 } Token;

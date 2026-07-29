@@ -1,7 +1,7 @@
-#include "parser.h"
-#include <stdint.h>
 #define _POSIX_C_SOURCE 200809L
 #include "encoder.h"
+#include "parser.h"
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -140,7 +140,7 @@ static void emit_bytes(Encoder *e, const uint8_t *bytes, int count) {
 
 // Encode mov r64, imm64
 // Opcode: B8 + (reg & 7), extended by REX.B for r8-r15
-static int encode_mov_r64_imm64(Encoder *e, int dst_reg, int64_t imm) {
+static int encode_mov_r64_imm64(Encoder *e, int dst_reg, uint64_t imm) {
   int start = e->offset;
   // Need REX.B
   emit_byte(e, rex_byte(1, 0, 0, dst_reg >= 8));

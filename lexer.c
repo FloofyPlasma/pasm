@@ -178,7 +178,7 @@ TokenStream *lexer_tokenize(const char *input) {
 
     if (isdigit(*p) || (*p == '-' && isdigit(p[1]))) {
       char *endptr;
-      int64_t value = strtoll(p, &endptr, 0);
+      uint64_t value = strtoull(p, &endptr, 0);
       int len = endptr - p;
       char buf[32];
       strncpy(buf, p, len);
